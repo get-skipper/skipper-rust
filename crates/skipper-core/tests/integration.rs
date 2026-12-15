@@ -11,6 +11,10 @@ const SPREADSHEET_ID: &str = "1Nbjfhklw11uVbi6OCOSeCJI_PThJYzQLlZQbThb4Zvs";
 fn config() -> Option<SkipperConfig> {
     let creds = match std::env::var("GOOGLE_CREDS_B64") {
         Ok(b64) if !b64.is_empty() => Credentials::Base64(b64),
+        // Keyless CI: the client uses SKIPPER_ACCESS_TOKEN and never reads the credentials.
+        _ if std::env::var("SKIPPER_ACCESS_TOKEN").is_ok_and(|t| !t.is_empty()) => {
+            Credentials::Base64(String::new())
+        }
         _ => {
             let file = Path::new(env!("CARGO_MANIFEST_DIR"))
                 .join("../../service-account-skipper-bot.json");
