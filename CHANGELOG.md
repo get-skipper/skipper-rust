@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.2.0] – 2026-12-15
+
+### Added
+
+- `skipper-core`: `HttpSheetsApi::with_writable`.
+
+### Security
+
+- Read-only runs request the `spreadsheets.readonly` scope: the full
+  `spreadsheets` scope is requested only when `SKIPPER_MODE=sync` (and always by
+  the writer). A Viewer share is enough for read-only mode (#3).
+
 ## [1.1.0] – 2026-12-15
 
 ### Added

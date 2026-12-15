@@ -124,7 +124,7 @@ checksum = "175812e0be2bccb6abe50bb8d566126198344f707e304f45c648fd8f2cc0365e"
 
 [[package]]
 name = "cargo-skipper"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "chrono",
  "skipper-core",
@@ -519,7 +519,7 @@ dependencies = [
 
 [[package]]
 name = "get-skipper"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "rstest",
  "serde_json",
@@ -1366,7 +1366,7 @@ dependencies = [
 
 [[package]]
 name = "skipper-core"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "base64",
  "chrono",
@@ -1379,7 +1379,7 @@ dependencies = [
 
 [[package]]
 name = "skipper-cucumber"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "chrono",
  "cucumber",
@@ -1389,7 +1389,7 @@ dependencies = [
 
 [[package]]
 name = "skipper-macros"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "proc-macro2",
  "quote",
