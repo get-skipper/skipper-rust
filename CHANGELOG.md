@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.3.0] – 2026-12-15
+
+### Added
+
+- `SKIPPER_ACCESS_TOKEN`: a pre-issued OAuth access token (e.g. from GitHub OIDC +
+  Workload Identity Federation) replaces the service-account key, so CI needs no stored
+  credential. `SkipperConfig::from_env` accepts it without a key. See the README.
+
 ## [1.2.0] – 2026-12-15
 
 ### Added
