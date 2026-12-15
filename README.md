@@ -87,6 +87,32 @@ Credentials, in order of precedence:
 | `GOOGLE_CREDS_B64` | Base64-encoded service-account JSON (CI secrets) |
 
 Without a spreadsheet ID and credentials, Skipper does nothing and every test runs.
+
+### Keyless CI (Workload Identity Federation)
+
+A service-account key is a long-lived credential. In GitHub Actions you can avoid storing one: set up
+[Workload Identity Federation](https://github.com/google-github-actions/auth#preferred-direct-workload-identity-federation),
+let the service account be impersonated, and pass a short-lived token in `SKIPPER_ACCESS_TOKEN`.
+When it is set it replaces the key (no `GOOGLE_CREDS_B64` needed).
+
+```yaml
+permissions:
+  contents: read
+  id-token: write
+steps:
+  - id: auth
+    uses: google-github-actions/auth@v2
+    with:
+      workload_identity_provider: projects/<number>/locations/global/workloadIdentityPools/<pool>/providers/<provider>
+      service_account: <name>@<project>.iam.gserviceaccount.com
+      token_format: access_token
+      # .../auth/spreadsheets.readonly is enough for read-only runs
+      access_token_scopes: https://www.googleapis.com/auth/spreadsheets
+  - run: cargo test
+    env:
+      SKIPPER_SPREADSHEET_ID: ${{ secrets.SKIPPER_SPREADSHEET_ID }}
+      SKIPPER_ACCESS_TOKEN: ${{ steps.auth.outputs.access_token }}
+```
 For programmatic use, `skipper_core::SkipperConfig` also accepts
 `Credentials::ServiceAccount(...)` with inline fields.
 
@@ -210,6 +236,7 @@ full suite when syncing with deletion enabled.
 | `SKIPPER_SPREADSHEET_ID` | — | Spreadsheet to read. Required to enable Skipper |
 | `SKIPPER_CREDENTIALS_FILE` | — | Service-account JSON file (wins over `GOOGLE_CREDS_B64`) |
 | `GOOGLE_CREDS_B64` | — | Base64-encoded service-account JSON |
+| `SKIPPER_ACCESS_TOKEN` | — | Pre-issued OAuth access token (e.g. from Workload Identity Federation); replaces the service-account key |
 | `SKIPPER_SHEET_NAME` | first sheet | Primary sheet name |
 | `SKIPPER_REFERENCE_SHEETS` | — | Comma-separated read-only sheets to merge in |
 | `SKIPPER_MODE` | `read-only` | Set to `sync` to enable sync mode |

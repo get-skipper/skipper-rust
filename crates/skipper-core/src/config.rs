@@ -47,7 +47,7 @@ impl SkipperConfig {
 
     /// Build a config from the environment:
     /// `SKIPPER_SPREADSHEET_ID`, credentials from `SKIPPER_CREDENTIALS_FILE`
-    /// (wins) or `GOOGLE_CREDS_B64`, optional `SKIPPER_SHEET_NAME` and
+    /// (wins) or `GOOGLE_CREDS_B64` (or just `SKIPPER_ACCESS_TOKEN`), optional `SKIPPER_SHEET_NAME` and
     /// comma-separated `SKIPPER_REFERENCE_SHEETS`.
     /// Returns `None` when Skipper is not configured.
     pub fn from_env() -> Option<Self> {
@@ -55,8 +55,13 @@ impl SkipperConfig {
         let id = var("SKIPPER_SPREADSHEET_ID")?;
         let creds = if let Some(path) = var("SKIPPER_CREDENTIALS_FILE") {
             Credentials::File(path.into())
+        } else if let Some(b64) = var("GOOGLE_CREDS_B64") {
+            Credentials::Base64(b64)
+        } else if var("SKIPPER_ACCESS_TOKEN").is_some() {
+            // Keyless CI: the API client uses the token and never reads these credentials.
+            Credentials::Base64(String::new())
         } else {
-            Credentials::Base64(var("GOOGLE_CREDS_B64")?)
+            return None;
         };
         let mut cfg = SkipperConfig::new(id, creds);
         cfg.sheet_name = var("SKIPPER_SHEET_NAME");

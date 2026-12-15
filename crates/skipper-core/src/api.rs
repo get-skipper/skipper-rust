@@ -36,6 +36,8 @@ pub trait SheetsApi {
 pub struct HttpSheetsApi {
     account: ServiceAccountCredentials,
     scope: &'static str,
+    /// `SKIPPER_ACCESS_TOKEN`: a pre-issued token that replaces the service-account key.
+    static_token: Option<String>,
     agent: ureq::Agent,
     token: Mutex<Option<(String, Instant)>>,
 }
@@ -49,8 +51,19 @@ impl HttpSheetsApi {
 
     /// Like [`HttpSheetsApi::new`], with an explicit choice of the write scope.
     pub fn with_writable(credentials: &Credentials, writable: bool) -> Result<Self> {
-        let account = credentials.service_account()?;
-        if account.client_email.is_empty() || account.private_key.is_empty() {
+        // A pre-issued token (e.g. GitHub OIDC + Workload Identity Federation) replaces the
+        // key; it carries its own scope, so the credentials are not even read.
+        let static_token = std::env::var("SKIPPER_ACCESS_TOKEN")
+            .ok()
+            .filter(|t| !t.is_empty());
+        let account = if static_token.is_some() {
+            ServiceAccountCredentials::default()
+        } else {
+            credentials.service_account()?
+        };
+        if static_token.is_none()
+            && (account.client_email.is_empty() || account.private_key.is_empty())
+        {
             return Err(Error::new(
                 "credentials missing client_email or private_key",
             ));
@@ -58,6 +71,7 @@ impl HttpSheetsApi {
         Ok(HttpSheetsApi {
             account,
             scope: if writable { SCOPE } else { SCOPE_READONLY },
+            static_token,
             agent: ureq::AgentBuilder::new()
                 .timeout(Duration::from_secs(30))
                 .build(),
@@ -66,6 +80,9 @@ impl HttpSheetsApi {
     }
 
     fn access_token(&self) -> Result<String> {
+        if let Some(tok) = &self.static_token {
+            return Ok(tok.clone());
+        }
         let mut guard = self.token.lock().unwrap_or_else(|e| e.into_inner());
         if let Some((tok, exp)) = guard.as_ref() {
             if Instant::now() < *exp {
@@ -188,6 +205,19 @@ mod tests {
             private_key: "k".into(),
             ..Default::default()
         }))
+    }
+
+    #[test]
+    fn access_token_replaces_the_key() {
+        // Env vars are process-global: this is the only test in the crate touching this one.
+        let saved = std::env::var("SKIPPER_ACCESS_TOKEN").ok();
+        std::env::set_var("SKIPPER_ACCESS_TOKEN", "tok");
+        let api = super::HttpSheetsApi::with_writable(&Credentials::Base64(String::new()), false);
+        match saved {
+            Some(v) => std::env::set_var("SKIPPER_ACCESS_TOKEN", v),
+            None => std::env::remove_var("SKIPPER_ACCESS_TOKEN"),
+        }
+        assert_eq!(api.unwrap().access_token().unwrap(), "tok");
     }
 
     #[test]
