@@ -27,8 +27,50 @@ impl SheetsWriter {
         self.sync_with(&api, discovered)
     }
 
+    /// The sheet is read once to decide whether anything must change and read
+    /// again right before writing, so appended ids and deleted row indexes come
+    /// from fresh data. Run sync from a single job: this narrows the race
+    /// (another job inserting rows in between), it does not remove it.
     pub fn sync_with(&self, api: &dyn SheetsApi, discovered: &[String]) -> Result<()> {
         log(format!("syncing {} discovered test IDs", discovered.len()));
+        // First pass only decides whether there is anything to do.
+        let first = self.plan(api, discovered, true)?;
+        if first.rows_to_delete.is_empty() && first.rows.is_empty() {
+            return Ok(());
+        }
+        // Another job may have changed the sheet since that read: re-read and recompute.
+        let plan = self.plan(api, discovered, false)?;
+        let mut rows_to_delete = plan.rows_to_delete;
+        if !rows_to_delete.is_empty() {
+            rows_to_delete.sort_unstable_by(|a, b| b.cmp(a));
+            let requests = rows_to_delete
+                .iter()
+                .map(|&r| {
+                    json!({"deleteDimension": {"range": {
+                        "sheetId": plan.sheet_id,
+                        "dimension": "ROWS",
+                        "startIndex": r,
+                        "endIndex": r + 1,
+                    }}})
+                })
+                .collect();
+            api.batch_update(&self.config.spreadsheet_id, requests)?;
+            log(format!(
+                "deleted {} rows from spreadsheet",
+                rows_to_delete.len()
+            ));
+        }
+        if !plan.rows.is_empty() {
+            let n = plan.rows.len();
+            api.append_values(&self.config.spreadsheet_id, &plan.sheet_name, plan.rows)?;
+            log(format!("appended {n} new test IDs to spreadsheet"));
+        }
+        Ok(())
+    }
+
+    /// Read the primary sheet and work out which rows to delete (0-based sheet
+    /// indexes) and which rows to append.
+    fn plan(&self, api: &dyn SheetsApi, discovered: &[String], announce: bool) -> Result<Plan> {
         let primary = fetch_all(api, &self.config)?.primary;
         let id_idx = primary
             .header
@@ -75,30 +117,13 @@ impl SheetsWriter {
         let allow_delete = std::env::var("SKIPPER_SYNC_ALLOW_DELETE")
             .is_ok_and(|v| v.trim().eq_ignore_ascii_case("true"));
         if !rows_to_delete.is_empty() && !allow_delete {
-            warn(format!(
-                "{} orphaned row(s) found but not deleted. Set SKIPPER_SYNC_ALLOW_DELETE=true to prune them.",
-                rows_to_delete.len()
-            ));
+            if announce {
+                warn(format!(
+                    "{} orphaned row(s) found but not deleted. Set SKIPPER_SYNC_ALLOW_DELETE=true to prune them.",
+                    rows_to_delete.len()
+                ));
+            }
             rows_to_delete.clear();
-        }
-        if !rows_to_delete.is_empty() {
-            rows_to_delete.sort_unstable_by(|a, b| b.cmp(a));
-            let requests = rows_to_delete
-                .iter()
-                .map(|&r| {
-                    json!({"deleteDimension": {"range": {
-                        "sheetId": primary.sheet_id,
-                        "dimension": "ROWS",
-                        "startIndex": r,
-                        "endIndex": r + 1,
-                    }}})
-                })
-                .collect();
-            api.batch_update(&self.config.spreadsheet_id, requests)?;
-            log(format!(
-                "deleted {} rows from spreadsheet",
-                rows_to_delete.len()
-            ));
         }
 
         let mut added = HashSet::new();
@@ -114,19 +139,30 @@ impl SheetsWriter {
                 row
             })
             .collect();
-        if !rows.is_empty() {
-            let n = rows.len();
-            api.append_values(&self.config.spreadsheet_id, &primary.sheet_name, rows)?;
-            log(format!("appended {n} new test IDs to spreadsheet"));
-        }
-        Ok(())
+        Ok(Plan {
+            sheet_name: primary.sheet_name,
+            sheet_id: primary.sheet_id,
+            rows_to_delete,
+            rows,
+        })
     }
+}
+
+struct Plan {
+    sheet_name: String,
+    sheet_id: i64,
+    rows_to_delete: Vec<usize>,
+    rows: Vec<Vec<String>>,
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::client::tests::{config, FakeApi};
+    use std::sync::Mutex;
+
+    // SKIPPER_SYNC_ALLOW_DELETE is process-global; serialize the sync tests.
+    static ENV: Mutex<()> = Mutex::new(());
 
     fn api() -> FakeApi {
         FakeApi {
@@ -149,6 +185,7 @@ mod tests {
     // One test: both halves touch SKIPPER_SYNC_ALLOW_DELETE.
     #[test]
     fn sync_appends_and_prunes() {
+        let _g = ENV.lock().unwrap_or_else(|e| e.into_inner());
         let api = api();
         std::env::remove_var("SKIPPER_SYNC_ALLOW_DELETE");
         let ids = vec![
@@ -184,5 +221,72 @@ mod tests {
             api.batches.borrow()[0]["deleteDimension"]["range"]["sheetId"],
             42
         );
+    }
+
+    /// Returns a different sheet on each read, like another job changing it in between.
+    struct Racing {
+        reads: std::cell::RefCell<Vec<serde_json::Value>>,
+        inner: FakeApi,
+    }
+
+    impl SheetsApi for Racing {
+        fn get_spreadsheet(&self, id: &str) -> Result<serde_json::Value> {
+            self.inner.get_spreadsheet(id)
+        }
+        fn get_values(&self, _: &str, _: &str) -> Result<serde_json::Value> {
+            let mut reads = self.reads.borrow_mut();
+            let v = if reads.len() > 1 {
+                reads.remove(0)
+            } else {
+                reads[0].clone()
+            };
+            Ok(json!({ "values": v }))
+        }
+        fn append_values(&self, a: &str, b: &str, rows: Vec<Vec<String>>) -> Result<()> {
+            self.inner.append_values(a, b, rows)
+        }
+        fn batch_update(&self, a: &str, r: Vec<serde_json::Value>) -> Result<()> {
+            self.inner.batch_update(a, r)
+        }
+    }
+
+    fn racing(reads: Vec<serde_json::Value>) -> Racing {
+        Racing {
+            reads: std::cell::RefCell::new(reads),
+            inner: FakeApi {
+                sheets: vec![("main".into(), 42, json!([]))],
+                ..Default::default()
+            },
+        }
+    }
+
+    #[test]
+    fn sync_skips_append_when_another_job_added_the_id() {
+        let _g = ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let api = racing(vec![
+            json!([["testId"]]),
+            json!([["testId"], ["tests/a.rs > t"]]),
+        ]);
+        SheetsWriter::new(config())
+            .sync_with(&api, &["tests/a.rs > t".to_string()])
+            .unwrap();
+        assert!(api.inner.appended.borrow().is_empty());
+    }
+
+    #[test]
+    fn sync_deletes_by_row_index_of_the_fresh_read() {
+        let _g = ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let api = racing(vec![
+            json!([["testId"], ["tests/a.rs > gone"]]),
+            // a row was inserted above "gone" in the meantime
+            json!([["testId"], ["tests/a.rs > kept"], ["tests/a.rs > gone"]]),
+        ]);
+        std::env::set_var("SKIPPER_SYNC_ALLOW_DELETE", "true");
+        let res = SheetsWriter::new(config()).sync_with(&api, &["tests/a.rs > kept".to_string()]);
+        std::env::remove_var("SKIPPER_SYNC_ALLOW_DELETE");
+        res.unwrap();
+        let batches = api.inner.batches.borrow();
+        assert_eq!(batches.len(), 1);
+        assert_eq!(batches[0]["deleteDimension"]["range"]["startIndex"], 2);
     }
 }
