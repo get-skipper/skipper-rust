@@ -6,7 +6,7 @@ use serde_json::Value;
 use crate::api::SheetsApi;
 use crate::config::SkipperConfig;
 use crate::error::{Error, Result};
-use crate::logger::{log, warn};
+use crate::logger::{alert, log, warn};
 use crate::testid::normalize_test_id;
 
 /// One spreadsheet row.
@@ -110,7 +110,14 @@ fn fetch_sheet(
             continue;
         }
         let disabled_until = match until_idx.and_then(|j| row.get(j)) {
-            Some(raw) => parse_disabled_until(raw, i + 2)?,
+            // A malformed cell must not poison the whole load: keep the row as
+            // enabled (so sync does not re-add it) and warn loudly.
+            Some(raw) => parse_disabled_until(raw, i + 2).unwrap_or_else(|e| {
+                alert(format!(
+                    "sheet {sheet_name:?}: {e} The test {test_id:?} is not quarantined."
+                ));
+                None
+            }),
             None => None,
         };
         let notes = notes_idx
@@ -345,15 +352,22 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn invalid_date_fails_fetch() {
+    fn invalid_date_keeps_row_enabled_and_valid_rows_apply() {
         let api = FakeApi {
             sheets: vec![(
                 "s".into(),
                 1,
-                json!([["testId", "disabledUntil"], ["x > y", "soon"]]),
+                json!([
+                    ["testId", "disabledUntil"],
+                    ["x > bad", "soon"],
+                    ["x > good", "2099-01-01"]
+                ]),
             )],
             ..Default::default()
         };
-        assert!(fetch_all(&api, &config()).unwrap_err().0.contains("row 2"));
+        let entries = fetch_all(&api, &config()).unwrap().entries;
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[0].disabled_until, None);
+        assert!(entries[1].disabled_until.is_some());
     }
 }
