@@ -23,7 +23,7 @@ impl SheetsWriter {
     }
 
     pub fn sync(&self, discovered: &[String]) -> Result<()> {
-        let api = HttpSheetsApi::new(&self.config.credentials)?;
+        let api = HttpSheetsApi::with_writable(&self.config.credentials, true)?;
         self.sync_with(&api, discovered)
     }
 

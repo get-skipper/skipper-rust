@@ -5,8 +5,10 @@ use serde_json::{json, Value};
 
 use crate::credentials::{Credentials, ServiceAccountCredentials};
 use crate::error::{Error, Result};
+use crate::mode::SkipperMode;
 
 const SCOPE: &str = "https://www.googleapis.com/auth/spreadsheets";
+const SCOPE_READONLY: &str = "https://www.googleapis.com/auth/spreadsheets.readonly";
 const DEFAULT_TOKEN_URI: &str = "https://oauth2.googleapis.com/token";
 const SHEETS_BASE: &str = "https://sheets.googleapis.com/v4/spreadsheets";
 
@@ -33,12 +35,20 @@ pub trait SheetsApi {
 /// before it expires.
 pub struct HttpSheetsApi {
     account: ServiceAccountCredentials,
+    scope: &'static str,
     agent: ureq::Agent,
     token: Mutex<Option<(String, Instant)>>,
 }
 
 impl HttpSheetsApi {
+    /// Requests the write scope only when `SKIPPER_MODE=sync`; read-only runs
+    /// only need a Viewer share.
     pub fn new(credentials: &Credentials) -> Result<Self> {
+        Self::with_writable(credentials, SkipperMode::from_env() == SkipperMode::Sync)
+    }
+
+    /// Like [`HttpSheetsApi::new`], with an explicit choice of the write scope.
+    pub fn with_writable(credentials: &Credentials, writable: bool) -> Result<Self> {
         let account = credentials.service_account()?;
         if account.client_email.is_empty() || account.private_key.is_empty() {
             return Err(Error::new(
@@ -47,6 +57,7 @@ impl HttpSheetsApi {
         }
         Ok(HttpSheetsApi {
             account,
+            scope: if writable { SCOPE } else { SCOPE_READONLY },
             agent: ureq::AgentBuilder::new()
                 .timeout(Duration::from_secs(30))
                 .build(),
@@ -72,7 +83,7 @@ impl HttpSheetsApi {
             .as_secs();
         let claims = json!({
             "iss": self.account.client_email,
-            "scope": SCOPE,
+            "scope": self.scope,
             "aud": token_uri,
             "iat": now,
             "exp": now + 3600,
@@ -169,6 +180,32 @@ fn encode(s: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use crate::credentials::Credentials;
+
+    fn creds() -> Credentials {
+        Credentials::ServiceAccount(Box::new(crate::credentials::ServiceAccountCredentials {
+            client_email: "a@b".into(),
+            private_key: "k".into(),
+            ..Default::default()
+        }))
+    }
+
+    #[test]
+    fn scope_follows_writable() {
+        assert_eq!(
+            super::HttpSheetsApi::with_writable(&creds(), false)
+                .unwrap()
+                .scope,
+            super::SCOPE_READONLY
+        );
+        assert_eq!(
+            super::HttpSheetsApi::with_writable(&creds(), true)
+                .unwrap()
+                .scope,
+            super::SCOPE
+        );
+    }
+
     #[test]
     fn encodes_path_segments() {
         assert_eq!(super::encode("My Sheet/1'"), "My%20Sheet%2F1%27");
