@@ -26,6 +26,10 @@ pub struct SkipperResolver {
 
 #[derive(Serialize, Deserialize)]
 struct DiskCache {
+    /// Configuration the entries belong to; files without one (older versions)
+    /// never match.
+    #[serde(default)]
+    key: Option<String>,
     ts: f64,
     entries: Cache,
 }
@@ -34,7 +38,7 @@ impl SkipperResolver {
     /// Fetch the spreadsheet once. See [`SkipperResolver::initialize_with`]
     /// for the fallback rules.
     pub fn initialize(config: &SkipperConfig) -> Result<Self> {
-        Self::initialize_with(|| {
+        Self::initialize_keyed(&config.cache_key(), || {
             let api = HttpSheetsApi::new(&config.credentials)?;
             Ok(fetch_all(&api, config)?.entries)
         })
@@ -45,6 +49,16 @@ impl SkipperResolver {
     /// than `SKIPPER_CACHE_TTL` seconds (default 300, `0` disables it); else,
     /// with `SKIPPER_FAIL_OPEN` (default true), run every test; else error.
     pub fn initialize_with(fetch: impl FnOnce() -> Result<Vec<TestEntry>>) -> Result<Self> {
+        Self::initialize_keyed("", fetch)
+    }
+
+    /// Like [`SkipperResolver::initialize_with`], but the disk cache is only
+    /// written and read under `key` (see [`SkipperConfig::cache_key`]), so a
+    /// cache from another spreadsheet/sheet is never used.
+    pub fn initialize_keyed(
+        key: &str,
+        fetch: impl FnOnce() -> Result<Vec<TestEntry>>,
+    ) -> Result<Self> {
         log("initializing resolver");
         let cache_file = std::env::var("SKIPPER_CACHE_FILE")
             .ok()
@@ -69,13 +83,13 @@ impl SkipperResolver {
                     cache.len()
                 ));
                 if ttl > 0 {
-                    write_disk_cache(Path::new(&cache_file), &cache);
+                    write_disk_cache(Path::new(&cache_file), &cache, key);
                 }
                 Ok(SkipperResolver { cache })
             }
             Err(err) => {
                 if ttl > 0 {
-                    if let Some((age, cache)) = read_disk_cache(Path::new(&cache_file), ttl) {
+                    if let Some((age, cache)) = read_disk_cache(Path::new(&cache_file), ttl, key) {
                         warn(format!("API failed ({err}), using cache ({age:.0}s old)"));
                         return Ok(SkipperResolver { cache });
                     }
@@ -165,8 +179,9 @@ fn now_secs() -> f64 {
         .unwrap_or_default()
 }
 
-fn write_disk_cache(path: &Path, cache: &Cache) {
+fn write_disk_cache(path: &Path, cache: &Cache, key: &str) {
     let payload = DiskCache {
+        key: Some(key.to_string()),
         ts: now_secs(),
         entries: cache.clone(),
     };
@@ -181,8 +196,11 @@ fn write_disk_cache(path: &Path, cache: &Cache) {
     }
 }
 
-fn read_disk_cache(path: &Path, ttl: u64) -> Option<(f64, Cache)> {
+fn read_disk_cache(path: &Path, ttl: u64, key: &str) -> Option<(f64, Cache)> {
     let disk: DiskCache = serde_json::from_slice(&std::fs::read(path).ok()?).ok()?;
+    if disk.key.as_deref() != Some(key) {
+        return None;
+    }
     let age = now_secs() - disk.ts;
     (age <= ttl as f64).then_some((age, disk.entries))
 }
@@ -246,6 +264,44 @@ mod tests {
         let back = SkipperResolver::from_marshaled_cache(&r.marshal_cache().unwrap()).unwrap();
         assert!(!back.is_test_enabled("a.rs > future"));
         assert_eq!(back.entries().len(), 3);
+    }
+
+    #[test]
+    fn disk_cache_of_another_sheet_or_without_key_is_a_miss() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("c.json");
+        let fail = || Err(Error::new("boom"));
+        let cfg =
+            crate::SkipperConfig::new("id", crate::credentials::Credentials::Base64(String::new()));
+        let other = cfg.clone().with_sheet_name("B");
+        with_env(
+            &[
+                ("SKIPPER_CACHE_FILE", file.to_str()),
+                ("SKIPPER_CACHE_TTL", Some("60")),
+                ("SKIPPER_FAIL_OPEN", None),
+            ],
+            || {
+                let entries = || Ok(vec![entry("x > y", Some("2099-01-01"))]);
+                SkipperResolver::initialize_keyed(&cfg.cache_key(), entries).unwrap();
+                let same = SkipperResolver::initialize_keyed(&cfg.cache_key(), fail).unwrap();
+                assert!(!same.is_test_enabled("x > y"));
+                let miss = SkipperResolver::initialize_keyed(&other.cache_key(), fail).unwrap();
+                assert!(miss.is_test_enabled("x > y"));
+
+                // Old file without a key.
+                std::fs::write(
+                    &file,
+                    br#"{"ts": 9999999999.0, "entries": {"x > y": null}}"#,
+                )
+                .unwrap();
+                let old = SkipperResolver::initialize_keyed(&cfg.cache_key(), fail).unwrap();
+                assert!(old.entries().is_empty());
+            },
+        );
+        with_env(
+            &[("SKIPPER_CACHE_TTL", None), ("SKIPPER_CACHE_FILE", None)],
+            || {},
+        );
     }
 
     #[test]

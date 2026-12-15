@@ -25,6 +25,12 @@ impl SkipperConfig {
         }
     }
 
+    /// Identifies the data source (spreadsheet, sheet, reference sheets); the
+    /// on-disk cache is only used for a matching key.
+    pub fn cache_key(&self) -> String {
+        serde_json::json!([self.spreadsheet_id, self.sheet_name, self.reference_sheets]).to_string()
+    }
+
     pub fn with_sheet_name(mut self, name: impl Into<String>) -> Self {
         self.sheet_name = Some(name.into());
         self
