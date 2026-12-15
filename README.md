@@ -154,7 +154,7 @@ cargo skipper nextest run             # cargo-nextest
 `cargo skipper` fetches the spreadsheet **once**, hands the result to every test binary, then:
 
 - writes the quarantine report to `skipper-report.json` and `$GITHUB_STEP_SUMMARY` (or stdout);
-- with `SKIPPER_MODE=sync`, reconciles the spreadsheet with the tests that ran.
+- with `SKIPPER_MODE=sync`, reconciles the spreadsheet with the tests that ran. Run sync from a single job: parallel jobs (matrix shards) can still race on the sheet, although Skipper re-reads it right before writing.
 
 Plain `cargo test` works too (read-only): each test binary fetches the sheet, with a
 `.skipper-cache.json` disk cache shared between them.
