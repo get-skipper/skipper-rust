@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.1.0] – 2026-12-15
+
+### Added
+
+- `skipper-core`: `SkipperConfig::cache_key()` and `SkipperResolver::initialize_keyed()`.
+
+### Fixed
+
+- A malformed `disabledUntil` no longer disables quarantine for the whole suite:
+  the bad row is kept as enabled and an always-printed warning names the sheet
+  and row; valid rows still apply (#1).
+- The disk cache (`.skipper-cache.json`) is keyed by spreadsheet, sheet and
+  reference sheets; a cache for another configuration, or an old file without a
+  key, is ignored (#2).
+- Sync re-reads the sheet right before writing and recomputes the ids to append
+  and the row indexes to delete, so a concurrent change no longer duplicates or
+  deletes the wrong row (#5). Run sync from a single job.
+
 ## [1.0.0] – 2026-11-11
 
 ### Added
@@ -22,5 +40,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `cargo-skipper`: `cargo skipper <subcommand>` runner — one fetch per run,
   report and `SKIPPER_MODE=sync`.
 
-[Unreleased]: https://github.com/get-skipper/skipper-rust/compare/v1.0.0...HEAD
+[Unreleased]: https://github.com/get-skipper/skipper-rust/compare/v1.1.0...HEAD
+[1.1.0]: https://github.com/get-skipper/skipper-rust/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/get-skipper/skipper-rust/releases/tag/v1.0.0
