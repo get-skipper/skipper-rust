@@ -326,9 +326,17 @@ mod tests {
             let open = SkipperResolver::initialize_with(fail).unwrap();
             assert!(open.is_test_enabled("x > y"));
         });
-        with_env(&[("SKIPPER_FAIL_OPEN", Some("FALSE"))], || {
-            assert!(SkipperResolver::initialize_with(fail).is_err());
-        });
+        // Set every var explicitly: another test may have changed them since the previous call.
+        with_env(
+            &[
+                ("SKIPPER_FAIL_OPEN", Some("FALSE")),
+                ("SKIPPER_CACHE_TTL", Some("0")),
+                ("SKIPPER_CACHE_FILE", file.to_str()),
+            ],
+            || {
+                assert!(SkipperResolver::initialize_with(fail).is_err());
+            },
+        );
         with_env(
             &[
                 ("SKIPPER_FAIL_OPEN", None),
