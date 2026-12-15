@@ -16,3 +16,9 @@ pub fn warn(msg: impl AsRef<str>) {
         eprintln!("[skipper] WARN: {}", msg.as_ref());
     }
 }
+
+/// Warning to stderr, always printed (not gated by `SKIPPER_DEBUG`). Use it for
+/// events that change which tests run.
+pub fn alert(msg: impl AsRef<str>) {
+    eprintln!("[skipper] WARN: {}", msg.as_ref());
+}
