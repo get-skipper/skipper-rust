@@ -181,6 +181,7 @@ impl HttpSheetsApi {
         Ok(format!("Bearer {}", self.access_token()?))
     }
 
+    #[allow(clippy::result_large_err)]
     fn get_json(&self, url: &str) -> Result<Value> {
         let bearer = self.bearer()?;
         Ok(retry_read(
