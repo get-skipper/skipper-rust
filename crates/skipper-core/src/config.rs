@@ -11,6 +11,10 @@ pub struct SkipperConfig {
     pub reference_sheets: Vec<String>,
     pub test_id_column: String,
     pub disabled_until_column: String,
+    /// Headers of the optional columns shown in the quarantine report.
+    pub owner_column: String,
+    pub issue_column: String,
+    pub reason_column: String,
 }
 
 impl SkipperConfig {
@@ -22,6 +26,9 @@ impl SkipperConfig {
             reference_sheets: Vec::new(),
             test_id_column: "testId".into(),
             disabled_until_column: "disabledUntil".into(),
+            owner_column: "owner".into(),
+            issue_column: "issue".into(),
+            reason_column: "reason".into(),
         }
     }
 

@@ -9,8 +9,7 @@
 use std::process::{Command, ExitCode};
 
 use skipper_core::{
-    build_report, emit_summary, warn, CacheManager, SheetsWriter, SkipperConfig, SkipperMode,
-    SkipperResolver,
+    emit_summary, warn, CacheManager, SheetsWriter, SkipperConfig, SkipperMode, SkipperResolver,
 };
 
 fn main() -> ExitCode {
@@ -68,7 +67,7 @@ fn main() -> ExitCode {
         .into_iter()
         .filter(|id| resolver.disabled_until(id).is_some_and(|d| d <= now))
         .collect();
-    if let Err(e) = emit_summary(&build_report(resolver.entries(), &suppressed, &re_enabled)) {
+    if let Err(e) = emit_summary(&resolver.report(&suppressed, &re_enabled)) {
         warn(format!("cannot write report: {e}"));
     }
 
