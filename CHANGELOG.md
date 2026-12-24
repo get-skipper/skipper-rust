@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.0.0] – 2026-12-24
+
 ### Fixed
 
 - Sync no longer appends to the primary sheet a test ID that is already listed in a reference sheet.
@@ -86,6 +88,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `cargo-skipper`: `cargo skipper <subcommand>` runner — one fetch per run,
   report and `SKIPPER_MODE=sync`.
 
-[Unreleased]: https://github.com/get-skipper/skipper-rust/compare/v1.1.0...HEAD
+[Unreleased]: https://github.com/get-skipper/skipper-rust/compare/v2.0.0...HEAD
+[2.0.0]: https://github.com/get-skipper/skipper-rust/compare/v1.3.2...v2.0.0
 [1.1.0]: https://github.com/get-skipper/skipper-rust/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/get-skipper/skipper-rust/releases/tag/v1.0.0
