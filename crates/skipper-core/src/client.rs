@@ -19,6 +19,18 @@ pub struct TestEntry {
     pub notes: String,
     /// 0-based row index in the sheet (0 is the header).
     pub row: usize,
+    pub details: TestDetails,
+}
+
+/// Optional spreadsheet columns that describe a quarantine.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct TestDetails {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub issue: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
 }
 
 /// A single fetched sheet.
@@ -102,6 +114,11 @@ fn fetch_sheet(
     })?;
     let until_idx = col(&config.disabled_until_column);
     let notes_idx = col("notes");
+    let detail_idx = [
+        col(&config.owner_column),
+        col(&config.issue_column),
+        col(&config.reason_column),
+    ];
 
     let mut entries = Vec::new();
     for (i, row) in data.iter().enumerate() {
@@ -124,7 +141,17 @@ fn fetch_sheet(
             .and_then(|j| row.get(j))
             .cloned()
             .unwrap_or_default();
+        let [owner, issue, reason] = detail_idx.map(|idx| {
+            idx.and_then(|j| row.get(j))
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+        });
         entries.push(TestEntry {
+            details: TestDetails {
+                owner,
+                issue,
+                reason,
+            },
             test_id: test_id.to_string(),
             disabled_until,
             notes,
@@ -211,6 +238,7 @@ fn merge_entries(mut existing: Vec<TestEntry>, incoming: Vec<TestEntry>) -> Vec<
             Some(&i) => {
                 if e.disabled_until > existing[i].disabled_until {
                     existing[i].disabled_until = e.disabled_until;
+                    existing[i].details = e.details;
                 }
             }
             None => {
@@ -259,6 +287,7 @@ pub(crate) mod tests {
             disabled_until: until,
             notes: String::new(),
             row: 0,
+            details: TestDetails::default(),
         };
         let merged = merge_entries(
             vec![e("a > x", d("2026-01-01")), e("b > y", None)],

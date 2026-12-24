@@ -20,8 +20,8 @@ use cucumber::writer::Stats;
 use cucumber::World;
 pub use skipper_core;
 use skipper_core::{
-    build_report, build_test_id, emit_summary, warn, CacheManager, SheetsWriter, SkipperConfig,
-    SkipperMode, SkipperResolver,
+    build_test_id, emit_summary, warn, CacheManager, SheetsWriter, SkipperConfig, SkipperMode,
+    SkipperResolver,
 };
 
 /// Run every feature under `input` with Skipper gating, then emit the
@@ -118,7 +118,7 @@ impl Skipper {
             .into_iter()
             .filter(|id| resolver.disabled_until(id).is_some_and(|d| d <= now))
             .collect();
-        if let Err(e) = emit_summary(&build_report(resolver.entries(), &suppressed, &re_enabled)) {
+        if let Err(e) = emit_summary(&resolver.report(&suppressed, &re_enabled)) {
             warn(format!("cannot write report: {e}"));
         }
         if SkipperMode::from_env() == SkipperMode::Sync {

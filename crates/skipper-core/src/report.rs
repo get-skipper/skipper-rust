@@ -4,7 +4,9 @@ use std::io::Write;
 use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
 
+use crate::client::TestDetails;
 use crate::error::Result;
+use crate::policy::days_from_env;
 
 /// Quarantine-debt summary emitted at the end of a run.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -15,6 +17,27 @@ pub struct Report {
     pub expiring_this_week: usize,
     pub re_enabled_this_run: Vec<String>,
     pub quarantine_days_debt: i64,
+    /// Where the skip list came from: `api`, `cache` or `fail-open`.
+    #[serde(default)]
+    pub source: Option<String>,
+    /// Suppressed tests with their optional columns.
+    #[serde(default)]
+    pub tests: Vec<SuppressedTest>,
+    /// Tests that run again from today.
+    #[serde(default)]
+    pub expired_today: Vec<String>,
+    /// Tests expired more than `SKIPPER_STALE_DAYS` days ago.
+    #[serde(default)]
+    pub stale: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SuppressedTest {
+    pub test_id: String,
+    /// Last disabled day, `YYYY-MM-DD`.
+    pub disabled_until: String,
+    #[serde(flatten)]
+    pub details: TestDetails,
 }
 
 /// `entries`: resolver state; `suppressed`: IDs skipped in this run;
@@ -38,7 +61,26 @@ pub fn build_report(
         v.dedup();
         v
     };
+    // Days since a test was enabled again (0 on the first day), for past dates.
+    let stale_days = days_from_env("SKIPPER_STALE_DAYS");
+    let expired = |keep: &dyn Fn(i64) -> bool| {
+        let mut ids: Vec<String> = entries
+            .iter()
+            .filter(|(_, until)| {
+                until.is_some_and(|u| {
+                    u <= now && keep((now.date_naive() - u.date_naive()).num_days())
+                })
+            })
+            .map(|(id, _)| id.clone())
+            .collect();
+        ids.sort();
+        ids
+    };
     Report {
+        source: None,
+        tests: Vec::new(),
+        expired_today: expired(&|age| age == 0),
+        stale: expired(&|age| stale_days.is_some_and(|limit| age > limit)),
         generated_at: now.to_rfc3339(),
         currently_suppressed: active.len(),
         suppressed_this_run: sorted(suppressed),
@@ -64,7 +106,34 @@ pub fn build_markdown_summary(r: &Report) -> String {
         r.re_enabled_this_run.len(),
         r.quarantine_days_debt
     );
+    if let Some(source) = &r.source {
+        let warning = if source == "api" { "" } else { "⚠️ " };
+        md.push_str(&format!("{warning}Skip list source: `{source}`\n\n"));
+    }
+    let described: String = r
+        .tests
+        .iter()
+        .filter_map(|t| {
+            let d = &t.details;
+            let extra: Vec<&str> = [&d.owner, &d.reason, &d.issue]
+                .into_iter()
+                .filter_map(|v| v.as_deref())
+                .collect();
+            (!extra.is_empty()).then(|| {
+                format!(
+                    "- `{}` until {} · {}\n",
+                    t.test_id,
+                    t.disabled_until,
+                    extra.join(" · ")
+                )
+            })
+        })
+        .collect();
+    if !described.is_empty() {
+        md.push_str(&format!("### Quarantined\n\n{described}\n"));
+    }
     for (title, ids) in [
+        ("Stale", &r.stale),
         ("Suppressed this run", &r.suppressed_this_run),
         ("Re-enabled this run", &r.re_enabled_this_run),
     ] {
