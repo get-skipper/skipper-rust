@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 use serde_json::json;
 
@@ -71,7 +71,8 @@ impl SheetsWriter {
     /// Read the primary sheet and work out which rows to delete (0-based sheet
     /// indexes) and which rows to append.
     fn plan(&self, api: &dyn SheetsApi, discovered: &[String], announce: bool) -> Result<Plan> {
-        let primary = fetch_all(api, &self.config)?.primary;
+        let fetched = fetch_all(api, &self.config)?;
+        let primary = fetched.primary;
         let id_idx = primary
             .header
             .iter()
@@ -94,10 +95,12 @@ impl SheetsWriter {
             }
         }
 
-        let existing: HashMap<String, &str> = primary
+        // Includes the reference sheets: an id listed there is not appended.
+        let existing: HashSet<String> = primary
             .entries
             .iter()
-            .map(|e| (normalize_test_id(&e.test_id), e.test_id.as_str()))
+            .chain(&fetched.entries)
+            .map(|e| normalize_test_id(&e.test_id))
             .collect();
 
         let mut rows_to_delete: Vec<usize> = Vec::new();
@@ -131,7 +134,7 @@ impl SheetsWriter {
             .iter()
             .filter(|id| {
                 let nid = normalize_test_id(id);
-                !existing.contains_key(&nid) && added.insert(nid)
+                !existing.contains(&nid) && added.insert(nid)
             })
             .map(|id| {
                 let mut row = vec![String::new(); primary.header.len()];
@@ -159,10 +162,7 @@ struct Plan {
 mod tests {
     use super::*;
     use crate::client::tests::{config, FakeApi};
-    use std::sync::Mutex;
-
-    // SKIPPER_SYNC_ALLOW_DELETE is process-global; serialize the sync tests.
-    static ENV: Mutex<()> = Mutex::new(());
+    use crate::ENV_LOCK as ENV;
 
     fn api() -> FakeApi {
         FakeApi {

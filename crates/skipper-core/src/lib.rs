@@ -8,6 +8,8 @@ mod api;
 mod cache;
 mod client;
 mod config;
+#[cfg(test)]
+mod conformance;
 mod credentials;
 mod error;
 mod logger;
@@ -32,3 +34,7 @@ pub use report::{build_markdown_summary, build_report, emit_summary, Report, Sup
 pub use resolver::SkipperResolver;
 pub use testid::{build_test_id, find_project_root, normalize_test_id, relative_to_root};
 pub use writer::SheetsWriter;
+
+/// Env vars are process-global: tests that set them take this lock.
+#[cfg(test)]
+static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
