@@ -12,6 +12,51 @@ const SCOPE_READONLY: &str = "https://www.googleapis.com/auth/spreadsheets.reado
 const DEFAULT_TOKEN_URI: &str = "https://oauth2.googleapis.com/token";
 const SHEETS_BASE: &str = "https://sheets.googleapis.com/v4/spreadsheets";
 
+const READ_ATTEMPTS: u32 = 4;
+
+/// Wait before retry number `retry` (from 0): Retry-After, else 0.5s, 1s, 2s plus jitter.
+fn retry_delay(retry: u32, retry_after: Option<&str>) -> Duration {
+    // shortcut: only the delta-seconds form of Retry-After; the date form falls back to backoff.
+    if let Some(secs) = retry_after.and_then(|v| v.parse::<u64>().ok()) {
+        if secs > 0 {
+            return Duration::from_secs(secs.min(60));
+        }
+    }
+    let base = 500u64 << retry;
+    // Clock nanoseconds are random enough for jitter and save a dependency.
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| u64::from(d.subsec_nanos()));
+    Duration::from_millis(base + nanos % base)
+}
+
+/// Repeats a read on quota and transient server errors. Never use it for writes:
+/// repeating an append or a row deletion could corrupt the sheet.
+// ureq::Error is large, but it is what the calls return.
+#[allow(clippy::result_large_err)]
+fn retry_read<T>(
+    mut read: impl FnMut() -> std::result::Result<T, ureq::Error>,
+    sleep: impl Fn(Duration),
+) -> std::result::Result<T, ureq::Error> {
+    let mut retry = 0;
+    loop {
+        match read() {
+            Err(ureq::Error::Status(status @ (429 | 500 | 502 | 503 | 504), response))
+                if retry < READ_ATTEMPTS - 1 =>
+            {
+                let delay = retry_delay(retry, response.header("retry-after"));
+                retry += 1;
+                crate::logger::log(format!(
+                    "Sheets API returned {status}; retry {retry}/{} in {delay:?}",
+                    READ_ATTEMPTS - 1
+                ));
+                sleep(delay);
+            }
+            result => return result,
+        }
+    }
+}
+
 /// The four Google Sheets v4 calls Skipper needs. Implemented over HTTP by
 /// [`HttpSheetsApi`]; tests can provide an in-memory fake.
 pub trait SheetsApi {
@@ -135,27 +180,26 @@ impl HttpSheetsApi {
     fn bearer(&self) -> Result<String> {
         Ok(format!("Bearer {}", self.access_token()?))
     }
+
+    fn get_json(&self, url: &str) -> Result<Value> {
+        let bearer = self.bearer()?;
+        Ok(retry_read(
+            || self.agent.get(url).set("Authorization", &bearer).call(),
+            std::thread::sleep,
+        )?
+        .into_json()?)
+    }
 }
 
 impl SheetsApi for HttpSheetsApi {
     fn get_spreadsheet(&self, id: &str) -> Result<Value> {
         let url = format!("{SHEETS_BASE}/{}", encode(id));
-        Ok(self
-            .agent
-            .get(&url)
-            .set("Authorization", &self.bearer()?)
-            .call()?
-            .into_json()?)
+        self.get_json(&url)
     }
 
     fn get_values(&self, id: &str, range: &str) -> Result<Value> {
         let url = format!("{SHEETS_BASE}/{}/values/{}", encode(id), encode(range));
-        Ok(self
-            .agent
-            .get(&url)
-            .set("Authorization", &self.bearer()?)
-            .call()?
-            .into_json()?)
+        self.get_json(&url)
     }
 
     fn append_values(&self, id: &str, range: &str, rows: Vec<Vec<String>>) -> Result<()> {
@@ -198,6 +242,7 @@ fn encode(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use crate::credentials::Credentials;
+    use std::time::Duration;
 
     fn creds() -> Credentials {
         Credentials::ServiceAccount(Box::new(crate::credentials::ServiceAccountCredentials {
@@ -247,6 +292,42 @@ mod tests {
                 .scope,
             super::SCOPE
         );
+    }
+
+    fn status(code: u16) -> ureq::Error {
+        let raw = format!("HTTP/1.1 {code} Error\r\nRetry-After: 3\r\n\r\n");
+        ureq::Error::Status(code, raw.parse().unwrap())
+    }
+
+    #[test]
+    #[allow(clippy::result_large_err)]
+    fn retries_reads_on_transient_statuses() {
+        for (code, failures, calls, ok) in
+            [(429, 2, 3, true), (503, 9, 4, false), (403, 9, 1, false)]
+        {
+            let mut seen = 0;
+            let delays = std::cell::RefCell::new(Vec::new());
+            let result = super::retry_read(
+                || {
+                    seen += 1;
+                    if seen <= failures {
+                        Err(status(code))
+                    } else {
+                        Ok(())
+                    }
+                },
+                |d| delays.borrow_mut().push(d),
+            );
+            assert_eq!((seen, result.is_ok()), (calls, ok), "{code}");
+            assert_eq!(delays.into_inner(), vec![Duration::from_secs(3); calls - 1]);
+        }
+    }
+
+    #[test]
+    fn retry_delay_backs_off_without_retry_after() {
+        assert_eq!(super::retry_delay(0, Some("3600")), Duration::from_secs(60));
+        let ms = super::retry_delay(2, Some("soon")).as_millis();
+        assert!((2000..4000).contains(&ms), "{ms}");
     }
 
     #[test]
