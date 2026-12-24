@@ -207,6 +207,19 @@ mod tests {
         }))
     }
 
+    /// jsonwebtoken panics at signing time, not at build time, without a crypto backend.
+    #[test]
+    fn rs256_signing_has_a_crypto_backend() {
+        let pem = std::process::Command::new("openssl")
+            .args(["genrsa", "2048"])
+            .output()
+            .expect("openssl")
+            .stdout;
+        let key = jsonwebtoken::EncodingKey::from_rsa_pem(&pem).unwrap();
+        let header = jsonwebtoken::Header::new(jsonwebtoken::Algorithm::RS256);
+        jsonwebtoken::encode(&header, &serde_json::json!({"sub": "x"}), &key).unwrap();
+    }
+
     #[test]
     fn access_token_replaces_the_key() {
         // Env vars are process-global: this is the only test in the crate touching this one.

@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.3.2] – 2026-12-24
+
+### Security
+
+- Updated `jsonwebtoken` to 10.3 (type confusion advisory), using the `aws_lc_rs` backend.
+
 ## [1.3.1] – 2026-12-23
 
 ### Changed
