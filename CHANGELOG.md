@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Sync no longer appends to the primary sheet a test ID that is already listed in a reference sheet.
+
 ### Changed
 
 - `TestEntry`, `SkipperConfig` and `Report` have new public fields; code that builds them with struct literals must set them.

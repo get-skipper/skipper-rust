@@ -261,10 +261,7 @@ mod tests {
     use super::*;
     use crate::client::parse_disabled_until;
     use crate::Error;
-    use std::sync::Mutex;
-
-    // Env vars are process-global; serialize the tests that touch them.
-    static ENV: Mutex<()> = Mutex::new(());
+    use crate::ENV_LOCK as ENV;
 
     fn entry(id: &str, date: Option<&str>) -> TestEntry {
         TestEntry {
