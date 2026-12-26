@@ -16,6 +16,6 @@ skipper-core.workspace = true
 skipper-macros.workspace = true
 
 [dev-dependencies]
-rstest = "0.26"
+rstest = "0.29"
 tokio = { version = "1", features = ["macros", "rt"] }
 serde_json = "1"
