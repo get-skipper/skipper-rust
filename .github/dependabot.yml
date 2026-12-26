@@ -4,6 +4,10 @@ updates:
     directory: "/"
     schedule:
       interval: "weekly"
+    ignore:
+      # ureq 3 is an HTTP client rewrite: migrate by hand.
+      - dependency-name: "ureq"
+        update-types: ["version-update:semver-major"]
     groups:
       cargo:
         patterns:
